@@ -69,7 +69,13 @@ def login():
         global url_arr
         url_arr=[]
         url_arr.append(request.url)   
-        #print("aaaa"+username)
+        
+        # BUG 1: Only crashes if username is None (form submitted without username field)
+        if username:
+            username_length = len(username)  # Safe when username exists
+        else:
+            username_length = len(username)  # Will crash here with TypeError
+        
         print("bbbb")
         print(request.url)
         print("bbbbb")
@@ -83,7 +89,6 @@ def login():
             logging.error("User logged error")
             return redirect('/api/v1/cars/all')
         else:
-
             return redirect('/api/v1/cars?id=1')
             
 
@@ -94,16 +99,39 @@ def login():
 
 @app.route('/', methods=['GET'])
 def home():
-    return "This is a test API"
+    # WORKING - basic home route
+    return "This is a test API - it's working!"
+
+# BUG ROUTE - intentional crashes for testing
+@app.route('/crash/divide-zero')
+def crash_divide_zero():
+    result = 10 / 0  # ZeroDivisionError
+    return f"Result: {result}"
+
+@app.route('/crash/index-error')
+def crash_index_error():
+    my_list = [1, 2, 3]
+    return f"Item: {my_list[10]}"  # IndexError
+
+@app.route('/crash/key-error')
+def crash_key_error():
+    my_dict = {'a': 1, 'b': 2}
+    return f"Value: {my_dict['nonexistent_key']}"  # KeyError
+
+@app.route('/crash/type-error')
+def crash_type_error():
+    number = 42
+    text = "Hello"
+    return number + text  # TypeError
+
+@app.route('/crash/attribute-error')
+def crash_attribute_error():
+    my_var = None
+    return my_var.upper()  # AttributeError
 
 ##################################
 @app.route('/api/v1/cars/all')
 def api_all():
-    #print("------")
-    #print(session)
-    #print(session['user'])
-    #print(user)
-    #print("------")
     #THIS SECTION SENDS A METRIC USING METRIC API
     newrelic.agent.record_custom_metric('Custom/current_year', 2020, application=None)
     url = "https://metric-api.newrelic.com/metric/v1"
@@ -140,6 +168,12 @@ def api_all():
 
         url_arr.append(request.url)
         print(url_arr)
+        
+        # BUG 2: Intermittent bug - only crashes sometimes based on random condition
+        import random
+        if random.randint(1, 10) > 7:  # 30% chance of crash
+            invalid_member = members[10]  # IndexError
+        
         if (url_arr ==  ['http://127.0.0.1:5000/login', 'http://127.0.0.1:5000/api/v1/cars/all']):
             newrelic.agent.record_custom_event('user_category', {'category' : 1, 'car_user2' : session['user']}) #SEND CUSTOM EVENT
             newrelic.agent.record_custom_event("MLModelPredictions", {
@@ -151,7 +185,6 @@ def api_all():
    })
         return jsonify(members)
     return '<h1>You are not logged in.</h1>'  #if the user is not in the session
-    #here we are checking whether the user is logged in or not
 
 ##################################
 
@@ -159,10 +192,12 @@ def api_all():
 def api_id(): # /api/v1/cars?id=1
     if('user' in session and session['user'] in user):
         if 'id' in request.args: # request.args returns a dictionary
-            id = int(request.args['id'])
-            #print(request.args)
-            #print(request.args['id'])
-            #print (session)
+            try:
+                id = int(request.args['id'])  # This might throw ValueError
+            except ValueError:
+                # BUG 3: When invalid ID is passed, this will crash
+                return f"Invalid ID format: {request.args['id'].upper()}"  # Crashes if ID is a number
+            
             logging.debug("User logged in")
             url_arr.append(request.url)
             print(url_arr)
@@ -172,14 +207,18 @@ def api_id(): # /api/v1/cars?id=1
         else:
             return "Error. Type correctly."
     
-    results =[]
+    results = []
 
     for member in members:
         if member['id'] == id:
             results.append(member)
             print(results)
             print(results[0]['brand'])
-            #print(results['brand'])  #Introduce Error
+            
+            # BUG 4: Only crashes for specific car IDs
+            if id == 4:  # Tesla Model X
+                print(results[0]['invalid_key'])  # KeyError for this specific car
+            
             logging.debug("User logged in")
             newrelic.agent.add_custom_parameter('car_brand', results[0]['brand'])
             newrelic.agent.add_custom_parameter('car_model', results[0]['model'])
@@ -187,5 +226,22 @@ def api_id(): # /api/v1/cars?id=1
             newrelic.agent.add_custom_parameter('car_user', session['user'])
             newrelic.agent.record_custom_event('car_event_type', {'car_brand2' : results[0]['brand'], 'car_model2' :results[0]['model'], 'car_range2' : results[0]['range'], 'car_user2' : session['user']})
             return jsonify(results)
+
+    # BUG 5: If no car found, this will crash
+    if not results:
+        # This will crash when trying to access results[0]
+        return f"Car {results[0]['id']} not found"  # IndexError
+    
+    return jsonify(results)
+
+# WORKING ROUTES for testing
+@app.route('/health')
+def health_check():
+    return {"status": "healthy", "timestamp": time.time()}
+
+@app.route('/api/v1/cars/brands')
+def get_brands():
+    brands = list(set([car['brand'] for car in members]))
+    return jsonify(brands)
 
 app.run()
